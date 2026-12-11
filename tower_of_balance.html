@@ -1,0 +1,1848 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>균형의 탑 (Tower of Balance)</title>
+    <!-- Tailwind CSS for clean HUD and Modals -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Matter.js 2D Physics Engine -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <!-- Google Fonts: Pretendard / Noto Sans KR & Outfit -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;700;900&family=Outfit:wght@600;800&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Noto Sans KR', sans-serif;
+            background: linear-gradient(180deg, #F4F1EA 0%, #E6E1D6 100%);
+            color: #2D3142;
+            height: 100dvh;
+            width: 100vw;
+            display: flex;
+            flex-direction: column;
+        }
+        .font-num {
+            font-family: 'Outfit', sans-serif;
+        }
+        #game-wrapper {
+            position: relative;
+            flex: 1;
+            width: 100%;
+            max-width: 540px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            background: #FAF8F5;
+            box-shadow: 0 10px 40px rgba(45, 49, 66, 0.08);
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        /* Subtle button press animation */
+        .game-btn {
+            transition: transform 0.1s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s, opacity 0.2s;
+        }
+        .game-btn:active:not(:disabled) {
+            transform: scale(0.92);
+        }
+        .game-btn:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+        @keyframes pulseRing {
+            0% { transform: scale(0.95); opacity: 0.8; }
+            50% { transform: scale(1.05); opacity: 1; }
+            100% { transform: scale(0.95); opacity: 0.8; }
+        }
+        .countdown-pulse {
+            animation: pulseRing 0.8s infinite ease-in-out;
+        }
+        @keyframes floatSlow {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-6px); }
+        }
+        .animate-float {
+            animation: floatSlow 3s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    <!-- Top HUD Bar -->
+    <header id="hud-top" class="z-20 px-4 pt-3 pb-2 flex items-center justify-between bg-[#FAF8F5]/90 backdrop-blur-sm border-b border-[#EAE5DC]">
+        <div class="flex items-center gap-2">
+            <button id="btn-stage-menu" class="game-btn px-3 py-1.5 rounded-xl bg-white border border-[#E2DDD3] shadow-sm flex items-center gap-1.5 text-sm font-bold text-[#2D3142] hover:bg-[#F5F2EB]" title="스테이지 선택">
+                <svg class="w-4 h-4 text-[#E07A5F]" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
+                <span>STAGE <span id="hud-stage-num" class="font-num text-[#E07A5F]">1</span>/6</span>
+            </button>
+            <div id="hud-stage-title" class="hidden sm:block text-xs font-semibold text-[#7A7F9A] truncate max-w-[130px]">기초의 탑</div>
+        </div>
+
+        <!-- Utility Buttons -->
+        <div class="flex items-center gap-1.5">
+            <!-- Undo (1 per stage) -->
+            <button id="btn-undo" class="game-btn relative px-2.5 py-1.5 rounded-xl bg-white border border-[#E2DDD3] shadow-sm flex items-center gap-1 text-xs font-bold text-[#3D405B] hover:bg-[#F5F2EB]" title="직전 블록 되돌리기 (1회)">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>
+                <span id="undo-badge" class="font-num bg-[#81B29A] text-white text-[10px] px-1.5 py-0.2 rounded-full">1</span>
+            </button>
+            <!-- Reset -->
+            <button id="btn-reset" class="game-btn p-2 rounded-xl bg-white border border-[#E2DDD3] shadow-sm text-[#3D405B] hover:bg-[#F5F2EB]" title="다시 시작">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            </button>
+            <!-- Sound Toggle -->
+            <button id="btn-sound" class="game-btn p-2 rounded-xl bg-white border border-[#E2DDD3] shadow-sm text-[#3D405B] hover:bg-[#F5F2EB]" title="효과음 켜기/끄기">
+                <svg id="icon-sound-on" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
+                <svg id="icon-sound-off" class="w-4 h-4 hidden text-gray-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>
+            </button>
+        </div>
+    </header>
+
+    <!-- Sub-HUD: Block Queue & Material Legend -->
+    <div id="hud-queue-bar" class="z-20 px-4 py-2 flex items-center justify-between bg-[#FAF8F5]/80 backdrop-blur-xs border-b border-[#EFECE6]">
+        <div class="flex items-center gap-2 overflow-x-auto py-0.5" id="block-queue-container">
+            <!-- Dynamically populated upcoming block icons -->
+        </div>
+        <div id="stage-gimmick-badge" class="hidden text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#3D405B]/10 text-[#3D405B] whitespace-nowrap">
+            <!-- Gimmick hint e.g., 바람 주의 -->
+        </div>
+    </div>
+
+    <!-- Main Canvas Container -->
+    <div id="canvas-container" class="relative flex-1 w-full overflow-hidden cursor-crosshair">
+        <canvas id="world-canvas"></canvas>
+
+        <!-- Stabilization 3.0s Countdown Overlay -->
+        <div id="countdown-overlay" class="hidden pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center">
+            <div class="countdown-pulse bg-white/95 backdrop-blur-md border-2 border-[#81B29A] shadow-lg rounded-2xl px-5 py-2.5 flex items-center gap-3">
+                <div class="relative w-10 h-10 flex items-center justify-center">
+                    <svg class="w-10 h-10 -rotate-90" viewBox="0 0 36 36">
+                        <path class="text-[#E6E2D8]" stroke-width="3.5" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"/>
+                        <path id="countdown-ring" class="text-[#81B29A] transition-all duration-75" stroke-dasharray="100, 100" stroke-width="3.5" stroke-linecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"/>
+                    </svg>
+                    <span id="countdown-text" class="absolute font-num font-extrabold text-sm text-[#2D3142]">3.0</span>
+                </div>
+                <div>
+                    <div class="text-xs font-extrabold text-[#81B29A] tracking-wide">균형 유지 중!</div>
+                    <div class="text-[11px] text-[#7A7F9A]">무너지지 않게 버티세요</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Floating Hint Banner (Bottom-Center above controls) -->
+        <div id="control-hint" class="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 text-center w-full px-4">
+            <span class="inline-block bg-[#2D3142]/75 text-white text-[11px] font-medium px-3 py-1 rounded-full backdrop-blur-xs">
+                드래그로 위치 이동 · 손을 떼면 낙하 · [회전] 또는 Space키로 45° 회전
+            </span>
+        </div>
+    </div>
+
+    <!-- Bottom Controls Bar (Rotate & Drop Action for easy thumb access) -->
+    <footer id="hud-bottom" class="z-20 px-4 py-3 bg-white border-t border-[#EAE5DC] flex items-center justify-between gap-3">
+        <!-- Material Info Pill -->
+        <div id="current-material-info" class="flex items-center gap-2.5 bg-[#F7F5F0] px-3 py-2 rounded-xl border border-[#E6E1D6] flex-1">
+            <span id="mat-color-dot" class="w-4 h-4 rounded-md shadow-xs bg-[#D4A373]"></span>
+            <div class="leading-tight">
+                <div id="mat-name" class="text-xs font-bold text-[#2D3142]">나무 블록</div>
+                <div id="mat-desc" class="text-[10px] text-[#7A7F9A]">표준 무게 · 안정적 마찰</div>
+            </div>
+        </div>
+
+        <!-- Rotate Button (45 deg) -->
+        <button id="btn-rotate" class="game-btn px-4 py-2.5 rounded-xl bg-[#3D405B] text-white font-bold text-sm shadow-md flex items-center gap-1.5 hover:bg-[#2D3142]">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9"/></svg>
+            <span>회전 45°</span>
+        </button>
+
+        <!-- Manual Check / Early Finish Button (appears when goal reached before all blocks used) -->
+        <button id="btn-early-check" class="hidden game-btn px-4 py-2.5 rounded-xl bg-[#81B29A] text-white font-bold text-sm shadow-md flex items-center gap-1 hover:bg-[#6D9E86]">
+            <span>판정 시작</span>
+        </button>
+    </footer>
+
+    <!-- ==================== OVERLAYS & MODALS ==================== -->
+
+    <!-- 1. Start / Title Screen Overlay -->
+    <div id="modal-start" class="absolute inset-0 z-40 bg-[#FAF8F5]/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center">
+        <div class="animate-float mb-6">
+            <!-- Minimalist Geometric Logo -->
+            <div class="relative w-24 h-28 mx-auto flex flex-col items-center justify-end">
+                <div class="w-0 h-0 border-l-[16px] border-l-transparent border-r-[16px] border-r-transparent border-b-[26px] border-b-[#E07A5F] mb-1 transform -rotate-6"></div>
+                <div class="w-16 h-6 rounded-md bg-[#81B29A] shadow-sm mb-1 transform rotate-3"></div>
+                <div class="w-20 h-7 rounded-md bg-[#D4A373] shadow-sm"></div>
+                <div class="w-24 h-2 rounded-full bg-[#3D405B] mt-1"></div>
+            </div>
+        </div>
+        <h1 class="text-3xl font-black tracking-tight text-[#2D3142] mb-2">균형의 탑</h1>
+        <p class="font-num text-xs font-bold tracking-widest text-[#E07A5F] uppercase mb-4">TOWER OF BALANCE</p>
+        <p class="text-sm text-[#6B7088] max-w-xs leading-relaxed mb-8">
+            나무, 얼음, 고무, 강철 블록의 물리 특성을 계산해 목표 높이까지 무너지지 않게 쌓아 올리세요.
+        </p>
+
+        <div class="w-full max-w-xs space-y-3">
+            <button id="btn-play-start" class="game-btn w-full py-3.5 rounded-2xl bg-[#E07A5F] text-white font-bold text-base shadow-lg shadow-[#E07A5F]/30 hover:bg-[#D1684D]">
+                게임 시작하기
+            </button>
+            <button id="btn-open-stages-from-title" class="game-btn w-full py-3 rounded-2xl bg-white border border-[#E2DDD3] text-[#3D405B] font-bold text-sm shadow-xs hover:bg-[#F5F2EB]">
+                스테이지 선택 (6 Stages)
+            </button>
+        </div>
+
+        <!-- Material Quick Guide -->
+        <div class="mt-8 grid grid-cols-4 gap-2 w-full max-w-xs text-center">
+            <div class="bg-white/80 p-2 rounded-xl border border-[#EAE5DC]">
+                <div class="w-4 h-4 mx-auto rounded bg-[#D4A373] mb-1"></div>
+                <div class="text-[11px] font-bold">나무</div>
+                <div class="text-[9px] text-gray-500">표준</div>
+            </div>
+            <div class="bg-white/80 p-2 rounded-xl border border-[#EAE5DC]">
+                <div class="w-4 h-4 mx-auto rounded bg-[#8ECAE6] mb-1"></div>
+                <div class="text-[11px] font-bold">얼음</div>
+                <div class="text-[9px] text-gray-500">미끄러움</div>
+            </div>
+            <div class="bg-white/80 p-2 rounded-xl border border-[#EAE5DC]">
+                <div class="w-4 h-4 mx-auto rounded bg-[#F28482] mb-1"></div>
+                <div class="text-[11px] font-bold">고무</div>
+                <div class="text-[9px] text-gray-500">탄성</div>
+            </div>
+            <div class="bg-white/80 p-2 rounded-xl border border-[#EAE5DC]">
+                <div class="w-4 h-4 mx-auto rounded bg-[#4A5568] mb-1"></div>
+                <div class="text-[11px] font-bold">강철</div>
+                <div class="text-[9px] text-gray-500">무거움</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 2. Stage Select Modal -->
+    <div id="modal-stages" class="hidden absolute inset-0 z-40 bg-[#FAF8F5]/95 backdrop-blur-md flex flex-col p-6">
+        <div class="flex items-center justify-between mb-6">
+            <div>
+                <h2 class="text-xl font-black text-[#2D3142]">스테이지 선택</h2>
+                <p class="text-xs text-[#7A7F9A]">도전할 스테이지를 선택하세요</p>
+            </div>
+            <button id="btn-close-stages" class="game-btn p-2 rounded-xl bg-white border border-[#E2DDD3] text-[#3D405B]">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+        </div>
+
+        <div id="stage-grid" class="grid grid-cols-2 gap-3 overflow-y-auto pb-4">
+            <!-- Populated by JS -->
+        </div>
+    </div>
+
+    <!-- 3. Stage Clear Modal -->
+    <div id="modal-clear" class="hidden absolute inset-0 z-30 bg-[#2D3142]/40 backdrop-blur-xs flex items-center justify-center p-6">
+        <div class="bg-white rounded-3xl p-6 w-full max-w-xs text-center shadow-2xl border border-[#EAE5DC] transform transition-all">
+            <div class="text-xs font-extrabold tracking-widest text-[#81B29A] uppercase mb-1">STAGE CLEAR!</div>
+            <h3 id="clear-stage-title" class="text-2xl font-black text-[#2D3142] mb-4">균형 달성</h3>
+
+            <!-- Stars Display -->
+            <div id="clear-stars" class="flex items-center justify-center gap-2 mb-4">
+                <!-- 3 SVG stars populated dynamically -->
+            </div>
+
+            <p id="clear-feedback-text" class="text-xs text-[#6B7088] mb-6 bg-[#F7F5F0] py-2 px-3 rounded-xl">
+                완벽한 무게중심입니다! 보너스 라인까지 돌파했습니다.
+            </p>
+
+            <div class="space-y-2.5">
+                <button id="btn-next-stage" class="game-btn w-full py-3.5 rounded-2xl bg-[#81B29A] text-white font-bold text-sm shadow-lg shadow-[#81B29A]/30 hover:bg-[#6E9F87]">
+                    다음 스테이지로
+                </button>
+                <button id="btn-clear-retry" class="game-btn w-full py-2.5 rounded-2xl bg-[#F4F1EA] text-[#3D405B] font-bold text-xs hover:bg-[#EAE5DC]">
+                    별 3개 재도전
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 4. Stage Fail Modal -->
+    <div id="modal-fail" class="hidden absolute inset-0 z-30 bg-[#2D3142]/40 backdrop-blur-xs flex items-center justify-center p-6">
+        <div class="bg-white rounded-3xl p-6 w-full max-w-xs text-center shadow-2xl border border-[#EAE5DC]">
+            <div class="w-12 h-12 rounded-2xl bg-[#E07A5F]/15 text-[#E07A5F] flex items-center justify-center mx-auto mb-3">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+            </div>
+            <h3 class="text-xl font-black text-[#2D3142] mb-1">균형이 무너졌습니다</h3>
+            <p id="fail-reason-text" class="text-xs text-[#6B7088] mb-6">
+                블록이 아래로 떨어졌거나 목표 높이에 도달하지 못했습니다.
+            </p>
+
+            <div class="space-y-2.5">
+                <button id="btn-fail-retry" class="game-btn w-full py-3.5 rounded-2xl bg-[#E07A5F] text-white font-bold text-sm shadow-lg shadow-[#E07A5F]/30 hover:bg-[#D1684D]">
+                    즉시 재도전
+                </button>
+                <button id="btn-fail-undo" class="game-btn w-full py-2.5 rounded-2xl bg-[#F4F1EA] text-[#3D405B] font-bold text-xs hover:bg-[#EAE5DC]">
+                    직전 블록 되돌리기 (1회 남음)
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+/**
+ * ============================================================================
+ * 1. WEB AUDIO API SYNTHESIZER (No external sound URLs required)
+ * ============================================================================
+ */
+class SoundEngine {
+    constructor() {
+        this.enabled = true;
+        this.ctx = null;
+        this.lastCollisionTime = 0;
+    }
+
+    init() {
+        if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+        }
+    }
+
+    toggle() {
+        this.enabled = !this.enabled;
+        return this.enabled;
+    }
+
+    playDrop() {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(340, now);
+        osc.frequency.exponentialRampToValueAtTime(140, now + 0.12);
+
+        gain.gain.setValueAtTime(0.15, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+    }
+
+    playRotate() {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(480, now);
+        osc.frequency.exponentialRampToValueAtTime(640, now + 0.06);
+
+        gain.gain.setValueAtTime(0.1, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.07);
+    }
+
+    playCollision(material, intensity) {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        // Prevent audio clipping from rapid micro-collisions
+        if (now - this.lastCollisionTime < 0.045) return;
+        this.lastCollisionTime = now;
+
+        const vol = Math.min(0.28, Math.max(0.02, intensity * 0.035));
+        if (vol < 0.025) return;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+
+        if (material === 'wood') {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(160 + Math.random() * 40, now);
+            osc.frequency.exponentialRampToValueAtTime(65, now + 0.09);
+            gain.gain.setValueAtTime(vol, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.1);
+        } else if (material === 'ice') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(1250 + Math.random() * 300, now);
+            osc.frequency.exponentialRampToValueAtTime(1850, now + 0.14);
+            gain.gain.setValueAtTime(vol * 0.7, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.15);
+        } else if (material === 'rubber') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(190, now);
+            osc.frequency.exponentialRampToValueAtTime(380, now + 0.12);
+            gain.gain.setValueAtTime(vol * 1.1, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.14);
+        } else if (material === 'steel') {
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(220, now);
+            osc.frequency.exponentialRampToValueAtTime(95, now + 0.18);
+            gain.gain.setValueAtTime(vol * 0.65, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.2);
+        }
+    }
+
+    playTick(secondLeft) {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        const freq = secondLeft <= 1 ? 880 : 660;
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.12, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.09);
+    }
+
+    playWin() {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+        notes.forEach((freq, idx) => {
+            const now = this.ctx.currentTime + idx * 0.09;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now);
+            gain.gain.setValueAtTime(0.16, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.36);
+        });
+    }
+
+    playFail() {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const notes = [311.13, 277.18, 233.08]; // Eb4, Db4, Bb3
+        notes.forEach((freq, idx) => {
+            const now = this.ctx.currentTime + idx * 0.14;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq, now);
+            gain.gain.setValueAtTime(0.1, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.26);
+        });
+    }
+}
+
+const sound = new SoundEngine();
+
+/**
+ * ============================================================================
+ * 2. MATERIAL & SHAPE DEFINITIONS (Based on PRD Section 3.1)
+ * ============================================================================
+ */
+const MATERIALS = {
+    wood: {
+        id: 'wood',
+        name: '나무 블록',
+        desc: '표준 무게 · 안정적 마찰',
+        fill: '#D4A373',
+        stroke: '#A97848',
+        grain: '#C3905E',
+        friction: 0.72,
+        frictionStatic: 0.9,
+        restitution: 0.08,
+        density: 0.0022
+    },
+    ice: {
+        id: 'ice',
+        name: '얼음 블록',
+        desc: '매우 미끄러움 (마찰력 0.01)',
+        fill: '#A8DADC',
+        stroke: '#6BAEC0',
+        grain: '#E0F7FA',
+        friction: 0.012,
+        frictionStatic: 0.02,
+        restitution: 0.12,
+        density: 0.0018
+    },
+    rubber: {
+        id: 'rubber',
+        name: '고무 블록',
+        desc: '높은 탄성 · 통통 튐',
+        fill: '#F28482',
+        stroke: '#C85A58',
+        grain: '#F7A5A3',
+        friction: 0.85,
+        frictionStatic: 1.0,
+        restitution: 0.74,
+        density: 0.0016
+    },
+    steel: {
+        id: 'steel',
+        name: '강철 블록',
+        desc: '매우 무거움 · 무게중심 고정',
+        fill: '#4A5568',
+        stroke: '#2D3748',
+        grain: '#718096',
+        friction: 0.65,
+        frictionStatic: 0.85,
+        restitution: 0.05,
+        density: 0.0068
+    }
+};
+
+// Block dimensions scaled relative to logical canvas width (360px base)
+const SHAPES = {
+    beam:    { label: '긴 판자', w: 112, h: 22, type: 'rect' },
+    pillar:  { label: '기둥',    w: 26,  h: 84, type: 'rect' },
+    square:  { label: '정사각형', w: 46,  h: 46, type: 'rect' },
+    small:   { label: '작은 블록', w: 36,  h: 36, type: 'rect' },
+    triangle:{ label: '삼각형',  w: 58,  h: 50, type: 'triangle' },
+    lshape:  { label: 'L자 블록', w: 66,  h: 66, type: 'lshape' }
+};
+
+/**
+ * ============================================================================
+ * 3. STAGE LEVEL DESIGN (6 Distinct Playable Stages)
+ * ============================================================================
+ * goalRatio & bonusRatio: height measured upward from the platform top surface (in logical px)
+ */
+const STAGES = [
+    {
+        id: 1,
+        title: '기초의 탑',
+        subtitle: '나무 블록으로 목표선까지 쌓아보세요',
+        platformType: 'flat',
+        platformWidth: 190,
+        goalHeight: 155,
+        bonusHeight: 205,
+        wind: 0,
+        blocks: [
+            { shape: 'beam', mat: 'wood' },
+            { shape: 'square', mat: 'wood' },
+            { shape: 'pillar', mat: 'wood' },
+            { shape: 'beam', mat: 'wood' },
+            { shape: 'square', mat: 'wood' }
+        ]
+    },
+    {
+        id: 2,
+        title: '좁은 받침대와 도형',
+        subtitle: 'L자 블록과 삼각형의 무게중심을 맞추세요',
+        platformType: 'flat',
+        platformWidth: 135,
+        goalHeight: 185,
+        bonusHeight: 235,
+        wind: 0,
+        blocks: [
+            { shape: 'beam', mat: 'wood' },
+            { shape: 'lshape', mat: 'wood' },
+            { shape: 'square', mat: 'wood' },
+            { shape: 'beam', mat: 'wood' },
+            { shape: 'triangle', mat: 'wood' },
+            { shape: 'small', mat: 'wood' }
+        ]
+    },
+    {
+        id: 3,
+        title: '빙판 위의 균형',
+        subtitle: '얼음 블록은 매우 미끄럽습니다! 수평을 유지하세요',
+        platformType: 'flat',
+        platformWidth: 155,
+        goalHeight: 185,
+        bonusHeight: 235,
+        wind: 0,
+        blocks: [
+            { shape: 'beam', mat: 'wood' },
+            { shape: 'beam', mat: 'ice' },
+            { shape: 'square', mat: 'ice' },
+            { shape: 'beam', mat: 'wood' },
+            { shape: 'pillar', mat: 'ice' },
+            { shape: 'square', mat: 'wood' }
+        ]
+    },
+    {
+        id: 4,
+        title: '통통 튀는 반동',
+        subtitle: '고무의 탄성을 무거운 강철 블록으로 눌러주세요',
+        platformType: 'flat',
+        platformWidth: 150,
+        goalHeight: 190,
+        bonusHeight: 240,
+        wind: 0,
+        blocks: [
+            { shape: 'square', mat: 'rubber' },
+            { shape: 'beam', mat: 'steel' },
+            { shape: 'square', mat: 'rubber' },
+            { shape: 'beam', mat: 'wood' },
+            { shape: 'pillar', mat: 'steel' },
+            { shape: 'triangle', mat: 'wood' }
+        ]
+    },
+    {
+        id: 5,
+        title: '기울어지는 시소',
+        subtitle: '중앙 피벗 발판! 좌우 무게 균형이 핵심입니다',
+        platformType: 'seesaw',
+        platformWidth: 215,
+        goalHeight: 175,
+        bonusHeight: 220,
+        wind: 0,
+        blocks: [
+            { shape: 'square', mat: 'steel' },
+            { shape: 'square', mat: 'steel' },
+            { shape: 'beam', mat: 'wood' },
+            { shape: 'pillar', mat: 'wood' },
+            { shape: 'pillar', mat: 'wood' },
+            { shape: 'beam', mat: 'wood' },
+            { shape: 'triangle', mat: 'wood' }
+        ]
+    },
+    {
+        id: 6,
+        title: '산바람의 시련',
+        subtitle: '주기적으로 부는 횡풍을 버티며 정상에 오르세요',
+        platformType: 'flat',
+        platformWidth: 145,
+        goalHeight: 210,
+        bonusHeight: 265,
+        wind: 0.00018,
+        blocks: [
+            { shape: 'beam', mat: 'steel' },
+            { shape: 'pillar', mat: 'wood' },
+            { shape: 'beam', mat: 'ice' },
+            { shape: 'lshape', mat: 'wood' },
+            { shape: 'square', mat: 'rubber' },
+            { shape: 'beam', mat: 'steel' },
+            { shape: 'triangle', mat: 'wood' }
+        ]
+    }
+];
+
+/**
+ * ============================================================================
+ * 4. GAME STATE & STORAGE MANAGEMENT
+ * ============================================================================
+ */
+const STORAGE_KEY = 'tower_of_balance_save_v1';
+let saveData = {
+    unlockedStage: 1,
+    stars: {} // e.g., { 1: 3, 2: 2 }
+};
+
+try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+        const parsed = JSON.parse(raw);
+        saveData = { ...saveData, ...parsed };
+    }
+} catch (e) {
+    console.warn('LocalStorage unavailable:', e);
+}
+
+function persistSave() {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(saveData));
+    } catch (e) {}
+}
+
+/**
+ * ============================================================================
+ * 5. MATTER.JS ENGINE & CANVAS RENDERER SETUP
+ * ============================================================================
+ */
+const { Engine, World, Bodies, Body, Composite, Constraint, Events, Vector } = Matter;
+
+const canvasContainer = document.getElementById('canvas-container');
+const canvas = document.getElementById('world-canvas');
+const ctx = canvas.getContext('2d');
+
+let engine = null;
+let world = null;
+
+// Logical dimensions (responsive scaling)
+let viewW = 360;
+let viewH = 600;
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+// Gameplay runtime state
+let currentStageIdx = 0;
+let blockQueue = [];
+let placedBlocks = []; // { body, shapeKey, matKey }
+let platformBodies = [];
+let undoAvailable = true;
+
+// Preview / Dropper state
+let previewX = 180;
+let previewY = 68;
+let previewAngle = 0; // radians
+let isDragging = false;
+let dropCooldown = 0;
+
+// Goal & Countdown state
+let platformTopY = 500;
+let goalLineY = 340;
+let bonusLineY = 290;
+let isCountingDown = false;
+let countdownTimer = 3.0;
+let lastTickSecond = 4;
+let stageStatus = 'menu'; // 'menu' | 'playing' | 'clear' | 'fail'
+
+// Visual Juice: Particles, Screen Shake, Confetti, Wind
+let particles = [];
+let confetti = [];
+let windParticles = [];
+let shakeIntensity = 0;
+let windPhase = 0;
+let currentWindForce = 0;
+
+/**
+ * Resize canvas cleanly to fit container while maintaining crisp rendering
+ */
+function resizeCanvas() {
+    const rect = canvasContainer.getBoundingClientRect();
+    viewW = rect.width;
+    viewH = rect.height;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    canvas.width = viewW * dpr;
+    canvas.height = viewH * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Recalculate vertical anchors
+    platformTopY = viewH - 68;
+    const stg = STAGES[currentStageIdx];
+    const scaleFactor = Math.min(1.15, Math.max(0.85, viewH / 620));
+    goalLineY = platformTopY - stg.goalHeight * scaleFactor;
+    bonusLineY = platformTopY - stg.bonusHeight * scaleFactor;
+    previewY = Math.max(54, Math.min(76, bonusLineY - 52));
+    previewX = Math.max(50, Math.min(viewW - 50, previewX));
+}
+
+window.addEventListener('resize', () => {
+    resizeCanvas();
+    if (stageStatus === 'playing') {
+        // Keep stage intact on minor resizes, rebuild platform position if needed
+        loadStage(currentStageIdx, true);
+    }
+});
+
+/**
+ * Create Matter.js Body for a given shape & material
+ */
+function createBlockBody(x, y, angle, shapeKey, matKey, isStatic = false) {
+    const shape = SHAPES[shapeKey];
+    const mat = MATERIALS[matKey];
+    const scale = Math.min(1.12, Math.max(0.88, viewW / 380));
+
+    const commonOpts = {
+        isStatic,
+        angle,
+        friction: mat.friction,
+        frictionStatic: mat.frictionStatic,
+        restitution: mat.restitution,
+        density: mat.density,
+        chamfer: shape.type === 'rect' ? { radius: 4 } : undefined,
+        plugin: { shapeKey, matKey }
+    };
+
+    let body;
+    if (shape.type === 'rect') {
+        body = Bodies.rectangle(x, y, shape.w * scale, shape.h * scale, commonOpts);
+    } else if (shape.type === 'triangle') {
+        const w = shape.w * scale;
+        const h = shape.h * scale;
+        const vertices = [
+            { x: 0, y: -h * 0.6 },
+            { x: w * 0.5, y: h * 0.4 },
+            { x: -w * 0.5, y: h * 0.4 }
+        ];
+        body = Bodies.fromVertices(x, y, [vertices], commonOpts, true);
+    } else if (shape.type === 'lshape') {
+        const size = shape.w * scale;
+        const thick = size * 0.38;
+        // Compound L-shape body
+        const partVertical = Bodies.rectangle(
+            x - size * 0.5 + thick * 0.5,
+            y,
+            thick,
+            size,
+            { render: { visible: false } }
+        );
+        const partHorizontal = Bodies.rectangle(
+            x + thick * 0.5 - thick * 0.5,
+            y + size * 0.5 - thick * 0.5,
+            size,
+            thick,
+            { render: { visible: false } }
+        );
+        body = Body.create({
+            parts: [partVertical, partHorizontal],
+            friction: mat.friction,
+            frictionStatic: mat.frictionStatic,
+            restitution: mat.restitution,
+            density: mat.density,
+            plugin: { shapeKey, matKey }
+        });
+        Body.setPosition(body, { x, y });
+        Body.setAngle(body, angle);
+    }
+
+    return body;
+}
+
+/**
+ * Initialize or Load a Specific Stage
+ */
+function loadStage(idx, keepMenu = false) {
+    currentStageIdx = idx;
+    const stg = STAGES[idx];
+
+    resizeCanvas();
+
+    // Reset Matter.js Engine
+    if (engine) {
+        World.clear(engine.world, false);
+        Engine.clear(engine);
+    }
+    engine = Engine.create({
+        positionIterations: 10,
+        velocityIterations: 8,
+        constraintIterations: 4
+    });
+    world = engine.world;
+    engine.gravity.y = 1.05;
+
+    // Reset runtime variables
+    blockQueue = stg.blocks.map(b => ({ ...b }));
+    placedBlocks = [];
+    platformBodies = [];
+    undoAvailable = true;
+    previewX = viewW / 2;
+    previewAngle = 0;
+    isCountingDown = false;
+    countdownTimer = 3.0;
+    lastTickSecond = 4;
+    particles = [];
+    confetti = [];
+    shakeIntensity = 0;
+    windPhase = 0;
+    currentWindForce = 0;
+
+    if (!keepMenu) {
+        stageStatus = 'playing';
+    }
+
+    // Build Stage Platform
+    const scaleW = Math.min(1.15, Math.max(0.88, viewW / 380));
+    const platW = stg.platformWidth * scaleW;
+    const platH = 22;
+    const centerX = viewW / 2;
+    const platCenterY = platformTopY + platH / 2;
+
+    if (stg.platformType === 'flat') {
+        const base = Bodies.rectangle(centerX, platCenterY, platW, platH, {
+            isStatic: true,
+            friction: 0.85,
+            restitution: 0.05,
+            chamfer: { radius: 6 },
+            label: 'platform'
+        });
+        // Decorative pillar beneath platform
+        const pillar = Bodies.rectangle(centerX, platCenterY + 45, 36, 70, {
+            isStatic: true,
+            isSensor: true,
+            label: 'pedestal'
+        });
+        World.add(world, [base, pillar]);
+        platformBodies.push(base);
+    } else if (stg.platformType === 'seesaw') {
+        // Dynamic plank pinned at center pivot
+        const plank = Bodies.rectangle(centerX, platCenterY, platW, 18, {
+            friction: 0.9,
+            restitution: 0.05,
+            density: 0.008,
+            chamfer: { radius: 5 },
+            label: 'seesaw'
+        });
+        const pivot = Constraint.create({
+            pointA: { x: centerX, y: platCenterY },
+            bodyB: plank,
+            pointB: { x: 0, y: 0 },
+            stiffness: 1,
+            length: 0
+        });
+        // Stopper pegs below to prevent 360 spin
+        const leftStop = Bodies.rectangle(centerX - platW * 0.35, platCenterY + 38, 14, 14, { isStatic: true, label: 'stopper' });
+        const rightStop = Bodies.rectangle(centerX + platW * 0.35, platCenterY + 38, 14, 14, { isStatic: true, label: 'stopper' });
+        World.add(world, [plank, pivot, leftStop, rightStop]);
+        platformBodies.push(plank);
+    }
+
+    // Initialize Wind Particles if stage has wind
+    windParticles = [];
+    if (stg.wind > 0) {
+        for (let i = 0; i < 24; i++) {
+            windParticles.push({
+                x: Math.random() * viewW,
+                y: 80 + Math.random() * (platformTopY - 90),
+                len: 18 + Math.random() * 28,
+                speed: 2 + Math.random() * 3
+            });
+        }
+    }
+
+    // Listen to collision events for audio & particles
+    Events.on(engine, 'collisionStart', (event) => {
+        event.pairs.forEach(pair => {
+            const speed = Vector.magnitude(Vector.sub(pair.bodyA.velocity, pair.bodyB.velocity));
+            if (speed > 1.2) {
+                const matA = pair.bodyA.plugin?.matKey || pair.bodyA.parent?.plugin?.matKey;
+                const matB = pair.bodyB.plugin?.matKey || pair.bodyB.parent?.plugin?.matKey;
+                const mat = matA || matB || 'wood';
+                sound.playCollision(mat, speed);
+
+                if (speed > 4.2) {
+                    shakeIntensity = Math.min(6, speed * 0.45);
+                }
+
+                // Spawn subtle collision dust particles
+                const contact = pair.collision.supports[0];
+                if (contact && speed > 2.0) {
+                    spawnImpactParticles(contact.x, contact.y, MATERIALS[mat]?.fill || '#D4A373');
+                }
+            }
+        });
+    });
+
+    // Update UI
+    hideAllModals(keepMenu);
+    updateHUD();
+}
+
+/**
+ * Spawn small impact particles on block collision
+ */
+function spawnImpactParticles(x, y, color) {
+    for (let i = 0; i < 5; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 0.8 + Math.random() * 2.2;
+        particles.push({
+            x,
+            y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 0.5,
+            size: 2.5 + Math.random() * 2.5,
+            color,
+            alpha: 0.9
+        });
+    }
+}
+
+/**
+ * Spawn celebratory confetti on Stage Clear
+ */
+function spawnConfetti() {
+    const colors = ['#E07A5F', '#81B29A', '#F2CC8F', '#8ECAE6', '#F28482'];
+    confetti = [];
+    for (let i = 0; i < 65; i++) {
+        confetti.push({
+            x: viewW * 0.2 + Math.random() * (viewW * 0.6),
+            y: viewH * 0.35,
+            vx: (Math.random() - 0.5) * 9,
+            vy: -4 - Math.random() * 7,
+            w: 6 + Math.random() * 5,
+            h: 4 + Math.random() * 4,
+            color: colors[i % colors.length],
+            rot: Math.random() * Math.PI * 2,
+            vRot: (Math.random() - 0.5) * 0.25
+        });
+    }
+}
+
+/**
+ * ============================================================================
+ * 6. PLAYER ACTIONS (Drop, Rotate, Undo)
+ * ============================================================================
+ */
+function dropCurrentBlock() {
+    if (stageStatus !== 'playing') return;
+    if (blockQueue.length === 0) return;
+    if (performance.now() - dropCooldown < 280) return;
+
+    dropCooldown = performance.now();
+    const nextItem = blockQueue.shift();
+
+    const body = createBlockBody(previewX, previewY, previewAngle, nextItem.shape, nextItem.mat, false);
+    World.add(world, body);
+    placedBlocks.push({
+        body,
+        shapeKey: nextItem.shape,
+        matKey: nextItem.mat
+    });
+
+    sound.playDrop();
+    previewAngle = 0; // Reset rotation for next block
+    updateHUD();
+}
+
+function rotatePreviewBlock() {
+    if (stageStatus !== 'playing' || blockQueue.length === 0) return;
+    previewAngle = (previewAngle + Math.PI / 4) % (Math.PI * 2);
+    sound.playRotate();
+}
+
+function undoLastBlock() {
+    if (!undoAvailable || placedBlocks.length === 0) return;
+    if (stageStatus !== 'playing' && stageStatus !== 'fail') return;
+
+    const last = placedBlocks.pop();
+    World.remove(world, last.body);
+
+    // Put block back at the front of the queue
+    blockQueue.unshift({
+        shape: last.shapeKey,
+        mat: last.matKey
+    });
+
+    undoAvailable = false;
+    isCountingDown = false;
+    countdownTimer = 3.0;
+    lastTickSecond = 4;
+
+    if (stageStatus === 'fail') {
+        stageStatus = 'playing';
+        document.getElementById('modal-fail').classList.add('hidden');
+    }
+
+    sound.playRotate();
+    updateHUD();
+}
+
+/**
+ * ============================================================================
+ * 7. GOAL, STABILIZATION & FAIL EVALUATION LOOP
+ * ============================================================================
+ */
+function getHighestTowerY() {
+    let highestY = platformTopY;
+    for (const item of placedBlocks) {
+        // Only count blocks that are relatively settled (not mid-air falling fast)
+        if (Math.abs(item.body.velocity.y) < 3.5) {
+            if (item.body.bounds.min.y < highestY) {
+                highestY = item.body.bounds.min.y;
+            }
+        }
+    }
+    return highestY;
+}
+
+function evaluateTowerState(dt) {
+    if (stageStatus !== 'playing') return;
+
+    const stg = STAGES[currentStageIdx];
+
+    // 1. Apply periodic wind force if stage has wind
+    if (stg.wind > 0) {
+        windPhase += dt * 1.4;
+        // Oscillating gentle gust mostly blowing to the right
+        const gust = Math.sin(windPhase) * 0.5 + 0.65; // 0.15 to 1.15
+        currentWindForce = stg.wind * gust;
+
+        for (const item of placedBlocks) {
+            Body.applyForce(item.body, item.body.position, {
+                x: currentWindForce * item.body.mass,
+                y: 0
+            });
+        }
+    }
+
+    // 2. Check Dead Zone (any block fallen below platform)
+    const deadZoneY = platformTopY + 55;
+    for (const item of placedBlocks) {
+        if (item.body.position.y > deadZoneY) {
+            triggerStageFail('블록이 받침대 아래로 떨어졌습니다!');
+            return;
+        }
+    }
+
+    // 3. Evaluate Height vs Goal Line
+    const highestY = getHighestTowerY();
+    const isAboveGoal = highestY <= goalLineY;
+
+    // Show manual check button if player reached goal early with leftover blocks
+    const earlyBtn = document.getElementById('btn-early-check');
+    if (blockQueue.length > 0 && isAboveGoal && placedBlocks.length > 0) {
+        earlyBtn.classList.remove('hidden');
+    } else {
+        earlyBtn.classList.add('hidden');
+    }
+
+    // 4. Stabilization Countdown Logic
+    const allBlocksDropped = blockQueue.length === 0;
+
+    if (allBlocksDropped) {
+        if (isAboveGoal) {
+            if (!isCountingDown) {
+                isCountingDown = true;
+                countdownTimer = 3.0;
+                lastTickSecond = 4;
+            }
+            countdownTimer -= dt;
+
+            const secCeil = Math.ceil(countdownTimer);
+            if (secCeil < lastTickSecond && secCeil > 0) {
+                lastTickSecond = secCeil;
+                sound.playTick(secCeil);
+            }
+
+            if (countdownTimer <= 0) {
+                countdownTimer = 0;
+                triggerStageClear(highestY);
+            }
+        } else {
+            // All blocks dropped, check if blocks have come to rest below Goal Line
+            isCountingDown = false;
+            countdownTimer = 3.0;
+            lastTickSecond = 4;
+
+            const allSettled = placedBlocks.every(b => b.body.speed < 0.18 && Math.abs(b.body.angularVelocity) < 0.03);
+            if (allSettled && placedBlocks.length > 0) {
+                triggerStageFail('모든 블록을 사용했지만 목표 높이에 도달하지 못했습니다.');
+            }
+        }
+    } else if (isCountingDown) {
+        // Early check mode triggered by player
+        if (isAboveGoal) {
+            countdownTimer -= dt;
+            const secCeil = Math.ceil(countdownTimer);
+            if (secCeil < lastTickSecond && secCeil > 0) {
+                lastTickSecond = secCeil;
+                sound.playTick(secCeil);
+            }
+            if (countdownTimer <= 0) {
+                triggerStageClear(highestY);
+            }
+        } else {
+            isCountingDown = false;
+            countdownTimer = 3.0;
+        }
+    }
+
+    updateCountdownUI();
+}
+
+function triggerStageClear(highestY) {
+    if (stageStatus === 'clear') return;
+    stageStatus = 'clear';
+    isCountingDown = false;
+    updateCountdownUI();
+    sound.playWin();
+    spawnConfetti();
+
+    const stg = STAGES[currentStageIdx];
+    // Calculate Stars (1 to 3)
+    let earnedStars = 1;
+    if (highestY <= bonusLineY || blockQueue.length > 0) {
+        earnedStars = 3;
+    } else if (highestY <= (goalLineY + bonusLineY) / 2) {
+        earnedStars = 2;
+    }
+
+    // Save progress
+    const prevStars = saveData.stars[stg.id] || 0;
+    if (earnedStars > prevStars) {
+        saveData.stars[stg.id] = earnedStars;
+    }
+    if (stg.id < STAGES.length && saveData.unlockedStage <= stg.id) {
+        saveData.unlockedStage = stg.id + 1;
+    }
+    persistSave();
+
+    // Render Clear Modal
+    document.getElementById('clear-stage-title').textContent = `Stage ${stg.id} 클리어!`;
+    const starsContainer = document.getElementById('clear-stars');
+    starsContainer.innerHTML = '';
+    for (let i = 1; i <= 3; i++) {
+        const active = i <= earnedStars;
+        starsContainer.innerHTML += `
+            <svg class="w-10 h-10 ${active ? 'text-[#F2CC8F] scale-110' : 'text-gray-200'} transition-transform" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/>
+            </svg>
+        `;
+    }
+
+    const feedback = earnedStars === 3
+        ? '보너스 높이까지 돌파했습니다! 완벽한 균형 감각입니다.'
+        : '목표 높이를 달성했습니다! 보너스 라인에 도전하면 별 3개를 얻습니다.';
+    document.getElementById('clear-feedback-text').textContent = feedback;
+
+    const nextBtn = document.getElementById('btn-next-stage');
+    if (currentStageIdx + 1 < STAGES.length) {
+        nextBtn.textContent = `Stage ${stg.id + 1} 도전하기`;
+    } else {
+        nextBtn.textContent = '모든 스테이지 정복! (처음부터)';
+    }
+
+    document.getElementById('modal-clear').classList.remove('hidden');
+}
+
+function triggerStageFail(reason) {
+    if (stageStatus === 'fail' || stageStatus === 'clear') return;
+    stageStatus = 'fail';
+    isCountingDown = false;
+    updateCountdownUI();
+    sound.playFail();
+
+    document.getElementById('fail-reason-text').textContent = reason;
+    const failUndoBtn = document.getElementById('btn-fail-undo');
+    if (undoAvailable && placedBlocks.length > 0) {
+        failUndoBtn.disabled = false;
+        failUndoBtn.textContent = '직전 블록 되돌리기 (1회 가능)';
+    } else {
+        failUndoBtn.disabled = true;
+        failUndoBtn.textContent = '되돌리기 기회 소진';
+    }
+
+    document.getElementById('modal-fail').classList.remove('hidden');
+}
+
+/**
+ * ============================================================================
+ * 8. CUSTOM CANVAS RENDERING (Pastel Aesthetic, Textures, Guides)
+ * ============================================================================
+ */
+function renderLoop(timestamp) {
+    const dt = 1 / 60;
+
+    if (engine && (stageStatus === 'playing' || stageStatus === 'clear' || stageStatus === 'fail')) {
+        Engine.update(engine, 1000 / 60);
+        evaluateTowerState(dt);
+    }
+
+    ctx.save();
+
+    // Apply subtle screen shake on heavy impact
+    if (shakeIntensity > 0.1) {
+        const dx = (Math.random() - 0.5) * shakeIntensity * 2;
+        const dy = (Math.random() - 0.5) * shakeIntensity * 2;
+        ctx.translate(dx, dy);
+        shakeIntensity *= 0.85;
+    }
+
+    // 1. Clear Background & Draw Subtle Architectural Grid
+    ctx.fillStyle = '#FAF8F5';
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    ctx.strokeStyle = 'rgba(61, 64, 91, 0.04)';
+    ctx.lineWidth = 1;
+    const gridSize = 36;
+    for (let x = 0; x < viewW; x += gridSize) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, viewH);
+        ctx.stroke();
+    }
+    for (let y = 0; y < viewH; y += gridSize) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(viewW, y);
+        ctx.stroke();
+    }
+
+    // 2. Render Wind Effect (if active in stage)
+    const stg = STAGES[currentStageIdx];
+    if (stg.wind > 0) {
+        ctx.strokeStyle = 'rgba(142, 202, 230, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        windParticles.forEach(wp => {
+            wp.x += wp.speed * (1 + currentWindForce * 4000);
+            if (wp.x > viewW + 40) {
+                wp.x = -40;
+                wp.y = 80 + Math.random() * (platformTopY - 90);
+            }
+            ctx.beginPath();
+            ctx.moveTo(wp.x, wp.y);
+            ctx.lineTo(wp.x + wp.len, wp.y);
+            ctx.stroke();
+        });
+    }
+
+    // 3. Render Bonus Line (3-Star Height) & Goal Line (Clear Height)
+    drawHorizontalTargetLine(bonusLineY, '#F2CC8F', 'BONUS ★★★', true);
+    drawHorizontalTargetLine(goalLineY, isCountingDown ? '#81B29A' : '#E07A5F', 'GOAL LINE', false);
+
+    // 4. Render Dead Zone Warning Line at Bottom
+    const deadY = platformTopY + 52;
+    ctx.fillStyle = 'rgba(224, 122, 95, 0.08)';
+    ctx.fillRect(0, deadY, viewW, viewH - deadY);
+    ctx.strokeStyle = 'rgba(224, 122, 95, 0.35)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, deadY);
+    ctx.lineTo(viewW, deadY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 5. Render Platform / Seesaw
+    renderPlatforms(stg);
+
+    // 6. Render Dropper Guide Line & Ghost Preview Block
+    if (stageStatus === 'playing' && blockQueue.length > 0) {
+        const nextItem = blockQueue[0];
+
+        // Vertical Trajectory Dashed Line
+        ctx.save();
+        ctx.strokeStyle = 'rgba(61, 64, 91, 0.25)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(previewX, previewY + 10);
+        ctx.lineTo(previewX, platformTopY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Top Dropper Indicator Dot
+        ctx.fillStyle = '#3D405B';
+        ctx.beginPath();
+        ctx.arc(previewX, 16, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Draw Ghost Preview Block
+        drawPreviewShape(previewX, previewY, previewAngle, nextItem.shape, nextItem.mat);
+    }
+
+    // 7. Render Placed Physical Blocks
+    for (const item of placedBlocks) {
+        drawPhysicalBody(item.body, item.shapeKey, item.matKey);
+    }
+
+    // 8. Render Collision Dust Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.08;
+        p.alpha -= 0.03;
+        if (p.alpha <= 0) {
+            particles.splice(i, 1);
+            continue;
+        }
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 9. Render Celebratory Confetti
+    for (let i = confetti.length - 1; i >= 0; i--) {
+        const c = confetti[i];
+        c.x += c.vx;
+        c.y += c.vy;
+        c.vy += 0.22;
+        c.vx *= 0.99;
+        c.rot += c.vRot;
+        if (c.y > viewH + 20) {
+            confetti.splice(i, 1);
+            continue;
+        }
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(c.rot);
+        ctx.fillStyle = c.color;
+        ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+        ctx.restore();
+    }
+
+    ctx.restore();
+    requestAnimationFrame(renderLoop);
+}
+
+function drawHorizontalTargetLine(y, color, label, isSubtle) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = isSubtle ? 1.5 : 2;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.moveTo(16, y);
+    ctx.lineTo(viewW - 16, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Label Pill on right
+    ctx.font = '700 10px Outfit, sans-serif';
+    const textW = ctx.measureText(label).width;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(viewW - textW - 28, y - 16, textW + 14, 15, 4);
+    ctx.fill();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(label, viewW - textW - 21, y - 5);
+    ctx.restore();
+}
+
+function renderPlatforms(stg) {
+    const centerX = viewW / 2;
+    if (stg.platformType === 'flat') {
+        // Pedestal pillar
+        ctx.fillStyle = '#DCD6C8';
+        ctx.fillRect(centerX - 18, platformTopY + 18, 36, 60);
+
+        // Main Platform Slab
+        const plat = platformBodies[0];
+        if (plat) {
+            drawVerticesBody(plat, '#3D405B', '#25283D');
+        }
+    } else if (stg.platformType === 'seesaw') {
+        // Fulcrum triangle support
+        ctx.fillStyle = '#8D99AE';
+        ctx.beginPath();
+        ctx.moveTo(centerX, platformTopY + 11);
+        ctx.lineTo(centerX - 24, platformTopY + 58);
+        ctx.lineTo(centerX + 24, platformTopY + 58);
+        ctx.closePath();
+        ctx.fill();
+
+        const plank = platformBodies[0];
+        if (plank) {
+            drawVerticesBody(plank, '#3D405B', '#25283D');
+            // Pivot pin
+            ctx.fillStyle = '#E07A5F';
+            ctx.beginPath();
+            ctx.arc(centerX, platformTopY + 11, 5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+}
+
+function drawVerticesBody(body, fill, stroke) {
+    ctx.save();
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    const verts = body.vertices;
+    ctx.moveTo(verts[0].x, verts[0].y);
+    for (let i = 1; i < verts.length; i++) {
+        ctx.lineTo(verts[i].x, verts[i].y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+}
+
+function drawPhysicalBody(body, shapeKey, matKey) {
+    const mat = MATERIALS[matKey];
+    ctx.save();
+
+    // Compound body (L-shape) has multiple parts
+    const parts = body.parts.length > 1 ? body.parts.slice(1) : [body];
+
+    ctx.fillStyle = mat.fill;
+    ctx.strokeStyle = mat.stroke;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+
+    for (const part of parts) {
+        const verts = part.vertices;
+        ctx.beginPath();
+        ctx.moveTo(verts[0].x, verts[0].y);
+        for (let i = 1; i < verts.length; i++) {
+            ctx.lineTo(verts[i].x, verts[i].y);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    }
+
+    // Material inner detail lines (shine for ice, rivet for steel, wood grain)
+    ctx.translate(body.position.x, body.position.y);
+    ctx.rotate(body.angle);
+
+    if (matKey === 'ice') {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-8, -5);
+        ctx.lineTo(4, 5);
+        ctx.moveTo(-2, -7);
+        ctx.lineTo(8, 2);
+        ctx.stroke();
+    } else if (matKey === 'steel') {
+        ctx.fillStyle = '#A0AEC0';
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+    } else if (matKey === 'rubber') {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 5, 0, Math.PI);
+        ctx.stroke();
+    }
+
+    ctx.restore();
+}
+
+function drawPreviewShape(x, y, angle, shapeKey, matKey) {
+    const shape = SHAPES[shapeKey];
+    const mat = MATERIALS[matKey];
+    const scale = Math.min(1.12, Math.max(0.88, viewW / 380));
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = mat.fill;
+    ctx.strokeStyle = mat.stroke;
+    ctx.lineWidth = 2;
+
+    if (shape.type === 'rect') {
+        const w = shape.w * scale;
+        const h = shape.h * scale;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, 4);
+        ctx.fill();
+        ctx.stroke();
+    } else if (shape.type === 'triangle') {
+        const w = shape.w * scale;
+        const h = shape.h * scale;
+        ctx.beginPath();
+        ctx.moveTo(0, -h * 0.6);
+        ctx.lineTo(w * 0.5, h * 0.4);
+        ctx.lineTo(-w * 0.5, h * 0.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    } else if (shape.type === 'lshape') {
+        const size = shape.w * scale;
+        const thick = size * 0.38;
+        ctx.beginPath();
+        ctx.moveTo(-size / 2, -size / 2);
+        ctx.lineTo(-size / 2 + thick, -size / 2);
+        ctx.lineTo(-size / 2 + thick, size / 2 - thick);
+        ctx.lineTo(size / 2, size / 2 - thick);
+        ctx.lineTo(size / 2, size / 2);
+        ctx.lineTo(-size / 2, size / 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    }
+
+    ctx.restore();
+}
+
+/**
+ * ============================================================================
+ * 9. UI & HUD UPDATES
+ * ============================================================================
+ */
+function updateHUD() {
+    const stg = STAGES[currentStageIdx];
+    document.getElementById('hud-stage-num').textContent = stg.id;
+    document.getElementById('hud-stage-title').textContent = stg.title;
+
+    // Undo button state
+    const undoBtn = document.getElementById('btn-undo');
+    const undoBadge = document.getElementById('undo-badge');
+    undoBtn.disabled = !undoAvailable || placedBlocks.length === 0;
+    undoBadge.textContent = undoAvailable ? '1' : '0';
+    undoBadge.className = `font-num text-white text-[10px] px-1.5 py-0.2 rounded-full ${undoAvailable ? 'bg-[#81B29A]' : 'bg-gray-400'}`;
+
+    // Gimmick Badge
+    const gimmickBadge = document.getElementById('stage-gimmick-badge');
+    if (stg.wind > 0) {
+        gimmickBadge.textContent = '💨 바람 기믹';
+        gimmickBadge.classList.remove('hidden');
+    } else if (stg.platformType === 'seesaw') {
+        gimmickBadge.textContent = '⚖️ 시소 발판';
+        gimmickBadge.classList.remove('hidden');
+    } else {
+        gimmickBadge.classList.add('hidden');
+    }
+
+    // Block Queue Visual Icons
+    const queueContainer = document.getElementById('block-queue-container');
+    queueContainer.innerHTML = '';
+
+    if (blockQueue.length === 0) {
+        queueContainer.innerHTML = `<span class="text-xs font-bold text-[#81B29A]">모든 블록 배치 완료! 균형을 유지하세요</span>`;
+    } else {
+        blockQueue.forEach((item, index) => {
+            const mat = MATERIALS[item.mat];
+            const isNext = index === 0;
+            const pill = document.createElement('div');
+            pill.className = `flex items-center gap-1 px-2 py-1 rounded-lg border transition-all ${
+                isNext
+                    ? 'bg-white border-[#3D405B] shadow-xs scale-105'
+                    : 'bg-white/60 border-[#E2DDD3] opacity-70'
+            }`;
+            pill.innerHTML = `
+                <span class="w-2.5 h-2.5 rounded-xs" style="background:${mat.fill}"></span>
+                <span class="text-[11px] font-bold text-[#2D3142] whitespace-nowrap">${SHAPES[item.shape].label}</span>
+            `;
+            queueContainer.appendChild(pill);
+        });
+    }
+
+    // Current Material Info Footer
+    if (blockQueue.length > 0) {
+        const nextMat = MATERIALS[blockQueue[0].mat];
+        document.getElementById('mat-color-dot').style.backgroundColor = nextMat.fill;
+        document.getElementById('mat-name').textContent = `${nextMat.name} (${SHAPES[blockQueue[0].shape].label})`;
+        document.getElementById('mat-desc').textContent = nextMat.desc;
+    } else {
+        document.getElementById('mat-color-dot').style.backgroundColor = '#81B29A';
+        document.getElementById('mat-name').textContent = '배치 완료';
+        document.getElementById('mat-desc').textContent = '3초간 목표선 위를 유지하면 클리어!';
+    }
+}
+
+function updateCountdownUI() {
+    const overlay = document.getElementById('countdown-overlay');
+    if (!isCountingDown) {
+        overlay.classList.add('hidden');
+        return;
+    }
+    overlay.classList.remove('hidden');
+    const clamped = Math.max(0, countdownTimer);
+    document.getElementById('countdown-text').textContent = clamped.toFixed(1);
+    const pct = (clamped / 3.0) * 100;
+    document.getElementById('countdown-ring').setAttribute('stroke-dasharray', `${pct}, 100`);
+}
+
+function renderStageSelectGrid() {
+    const grid = document.getElementById('stage-grid');
+    grid.innerHTML = '';
+
+    STAGES.forEach((stg, idx) => {
+        const unlocked = stg.id <= saveData.unlockedStage;
+        const stars = saveData.stars[stg.id] || 0;
+
+        const card = document.createElement('button');
+        card.disabled = !unlocked;
+        card.className = `game-btn p-4 rounded-2xl border text-left flex flex-col justify-between transition-all ${
+            unlocked
+                ? 'bg-white border-[#E2DDD3] shadow-xs hover:border-[#E07A5F]'
+                : 'bg-[#EFECE6]/70 border-[#E2DDD3] opacity-60'
+        }`;
+
+        let starsHtml = '';
+        for (let s = 1; s <= 3; s++) {
+            starsHtml += `<span class="${s <= stars ? 'text-[#F2CC8F]' : 'text-gray-300'} text-sm">★</span>`;
+        }
+
+        card.innerHTML = `
+            <div class="flex items-center justify-between w-full mb-2">
+                <span class="font-num text-xs font-extrabold px-2 py-0.5 rounded-md ${unlocked ? 'bg-[#E07A5F]/15 text-[#E07A5F]' : 'bg-gray-200 text-gray-500'}">
+                    STAGE ${stg.id}
+                </span>
+                <div>${unlocked ? starsHtml : '🔒'}</div>
+            </div>
+            <div class="font-bold text-sm text-[#2D3142] mb-0.5">${stg.title}</div>
+            <div class="text-[11px] text-[#7A7F9A] line-clamp-1">${stg.subtitle}</div>
+        `;
+
+        if (unlocked) {
+            card.addEventListener('click', () => {
+                loadStage(idx, false);
+            });
+        }
+        grid.appendChild(card);
+    });
+}
+
+function hideAllModals(keepStart = false) {
+    if (!keepStart) document.getElementById('modal-start').classList.add('hidden');
+    document.getElementById('modal-stages').classList.add('hidden');
+    document.getElementById('modal-clear').classList.add('hidden');
+    document.getElementById('modal-fail').classList.add('hidden');
+}
+
+/**
+ * ============================================================================
+ * 10. POINTER / TOUCH & KEYBOARD INPUT HANDLERS
+ * ============================================================================
+ */
+function updatePreviewPositionFromClientX(clientX) {
+    const rect = canvas.getBoundingClientRect();
+    const relX = clientX - rect.left;
+    const margin = 46;
+    previewX = Math.max(margin, Math.min(viewW - margin, relX));
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+    if (stageStatus !== 'playing') return;
+    sound.init();
+    isDragging = true;
+    updatePreviewPositionFromClientX(e.clientX);
+    canvas.setPointerCapture(e.pointerId);
+});
+
+canvas.addEventListener('pointermove', (e) => {
+    if (stageStatus !== 'playing') return;
+    // Allow hovering with mouse or dragging with touch/mouse
+    if (isDragging || e.pointerType === 'mouse') {
+        updatePreviewPositionFromClientX(e.clientX);
+    }
+});
+
+canvas.addEventListener('pointerup', (e) => {
+    if (!isDragging) return;
+    isDragging = false;
+    if (canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+    }
+    if (stageStatus === 'playing') {
+        dropCurrentBlock();
+    }
+});
+
+// Keyboard shortcuts (Space/R to rotate, Arrow keys to nudge, Enter/Down to drop)
+window.addEventListener('keydown', (e) => {
+    if (stageStatus !== 'playing') return;
+    if (e.code === 'Space' || e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        rotatePreviewBlock();
+    } else if (e.key === 'ArrowLeft') {
+        previewX = Math.max(46, previewX - 14);
+    } else if (e.key === 'ArrowRight') {
+        previewX = Math.min(viewW - 46, previewX + 14);
+    } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
+        e.preventDefault();
+        dropCurrentBlock();
+    }
+});
+
+// HUD & Modal Button Bindings
+document.getElementById('btn-play-start').addEventListener('click', () => {
+    sound.init();
+    const startIdx = Math.min(saveData.unlockedStage - 1, STAGES.length - 1);
+    loadStage(startIdx, false);
+});
+
+document.getElementById('btn-open-stages-from-title').addEventListener('click', () => {
+    sound.init();
+    renderStageSelectGrid();
+    document.getElementById('modal-stages').classList.remove('hidden');
+});
+
+document.getElementById('btn-stage-menu').addEventListener('click', () => {
+    renderStageSelectGrid();
+    document.getElementById('modal-stages').classList.remove('hidden');
+});
+
+document.getElementById('btn-close-stages').addEventListener('click', () => {
+    document.getElementById('modal-stages').classList.add('hidden');
+});
+
+document.getElementById('btn-rotate').addEventListener('click', () => {
+    rotatePreviewBlock();
+});
+
+document.getElementById('btn-undo').addEventListener('click', () => {
+    undoLastBlock();
+});
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+    loadStage(currentStageIdx, false);
+});
+
+document.getElementById('btn-early-check').addEventListener('click', () => {
+    if (stageStatus === 'playing' && !isCountingDown) {
+        isCountingDown = true;
+        countdownTimer = 3.0;
+        lastTickSecond = 4;
+    }
+});
+
+document.getElementById('btn-sound').addEventListener('click', () => {
+    const isOn = sound.toggle();
+    document.getElementById('icon-sound-on').classList.toggle('hidden', !isOn);
+    document.getElementById('icon-sound-off').classList.toggle('hidden', isOn);
+});
+
+// Clear Modal Buttons
+document.getElementById('btn-next-stage').addEventListener('click', () => {
+    const nextIdx = (currentStageIdx + 1) % STAGES.length;
+    loadStage(nextIdx, false);
+});
+
+document.getElementById('btn-clear-retry').addEventListener('click', () => {
+    loadStage(currentStageIdx, false);
+});
+
+// Fail Modal Buttons
+document.getElementById('btn-fail-retry').addEventListener('click', () => {
+    loadStage(currentStageIdx, false);
+});
+
+document.getElementById('btn-fail-undo').addEventListener('click', () => {
+    undoLastBlock();
+});
+
+/**
+ * ============================================================================
+ * 11. BOOTSTRAP ON WINDOW LOAD
+ * ============================================================================
+ */
+window.onload = function () {
+    loadStage(0, true); // Prepare stage 1 behind title modal
+    requestAnimationFrame(renderLoop);
+};
+</script>
+</body>
+</html>
